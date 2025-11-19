@@ -1,0 +1,126 @@
+import tkinter as tk
+from tkinter import messagebox, ttk, filedialog
+import yt_dlp
+import os
+import threading
+
+# UI root
+root = tk.Tk()
+root.title("Social Media Downloader")
+root.geometry("520x360")
+
+# Helpers
+def get_default_download_folder():
+    return os.path.join(os.path.expanduser("~"), "Downloads")
+
+# Progress hook
+def progress_hook(d):
+    # runs in yt-dlp thread, update UI via root.after
+    status = d.get('status')
+    if status == 'downloading':
+        percent_str = d.get('_percent_str') or d.get('percent') or "0.0%"
+        try:
+            percent = float(str(percent_str).strip().replace('%',''))
+        except Exception:
+            percent = 0.0
+        root.after(0, lambda: progress_var.set(percent))
+        root.after(0, lambda: progress_label.config(text=f"{percent:.1f}%"))
+    elif status == 'finished':
+        root.after(0, lambda: progress_var.set(100))
+        root.after(0, lambda: progress_label.config(text="100%"))
+
+def download_thread(url, choice, out_folder):
+    # Build options
+    common_opts = {
+        'outtmpl': os.path.join(out_folder, '%(uploader)s - %(title)s [%(id)s].%(ext)s'),
+        'progress_hooks': [progress_hook],
+        'noprogress': True,
+        'quiet': True,
+        'no_warnings': True,
+    }
+
+    if choice == 'video':
+        opts = {**common_opts, 'format': 'bestvideo+bestaudio/best'}
+    else:
+        opts = {**common_opts, 'format': 'bestaudio/best',
+                'postprocessors': [{'key': 'FFmpegExtractAudio', 'preferredcodec': 'mp3'}]}
+
+    # Show basic metadata prior to download by running info extraction
+    try:
+        with yt_dlp.YoutubeDL({'quiet': True}) as ydl:
+            info = ydl.extract_info(url, download=False)
+            title = info.get('title', 'Unknown')
+            uploader = info.get('uploader') or info.get('uploader_id') or 'Unknown'
+            root.after(0, lambda: meta_label.config(text=f"Title: {title}\nUploader: {uploader}"))
+    except Exception as e:
+        root.after(0, lambda: meta_label.config(text=f"Could not fetch metadata: {e}"))
+
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            # download may take time, hooks will update progress
+            ydl.download([url])
+        root.after(0, lambda: messagebox.showinfo("Done", f"Downloaded to:\n{out_folder}"))
+    except Exception as e:
+        root.after(0, lambda: messagebox.showerror("Error", f"Download failed:\n{e}"))
+    finally:
+        root.after(0, lambda: download_button.config(state='normal'))
+
+def start_download():
+    url = url_entry.get().strip()
+    if not url:
+        messagebox.showerror("Error", "Please enter a URL.")
+        return
+    choice = choice_var.get()
+    out_folder = folder_var.get() or get_default_download_folder()
+    # disable button while downloading
+    download_button.config(state='disabled')
+    progress_var.set(0)
+    progress_label.config(text="0%")
+    meta_label.config(text="Fetching metadata...")
+    t = threading.Thread(target=download_thread, args=(url, choice, out_folder), daemon=True)
+    t.start()
+
+def choose_folder():
+    folder = filedialog.askdirectory(initialdir=get_default_download_folder())
+    if folder:
+        folder_var.set(folder)
+
+# UI components
+tk.Label(root, text="Video/Audio URL:").pack(padx=10, pady=(12,4), anchor='w')
+url_entry = tk.Entry(root, width=68)
+url_entry.pack(padx=10, pady=(0,8))
+
+choice_var = tk.StringVar(value="video")
+frame = tk.Frame(root)
+tk.Radiobutton(frame, text="Video", variable=choice_var, value="video").pack(side='left', padx=6)
+tk.Radiobutton(frame, text="Audio (MP3)", variable=choice_var, value="audio").pack(side='left', padx=6)
+frame.pack(padx=10, anchor='w')
+
+# Folder chooser
+folder_var = tk.StringVar(value=get_default_download_folder())
+folder_frame = tk.Frame(root)
+tk.Label(folder_frame, text="Save to:").pack(side='left')
+folder_entry = tk.Entry(folder_frame, textvariable=folder_var, width=46)
+folder_entry.pack(side='left', padx=6)
+tk.Button(folder_frame, text="Browse...", command=choose_folder).pack(side='left')
+folder_frame.pack(padx=10, pady=(8,6))
+
+# Download button
+download_button = tk.Button(root, text="Download", command=start_download, bg="#1f3a93", fg="white")
+download_button.pack(pady=(6,10))
+
+# Metadata and progress
+meta_label = tk.Label(root, text="Title: \nUploader: ", justify='left')
+meta_label.pack(padx=10, anchor='w')
+
+progress_var = tk.DoubleVar(value=0)
+progress_bar = ttk.Progressbar(root, length=480, variable=progress_var, maximum=100)
+progress_bar.pack(padx=10, pady=(8,4))
+progress_label = tk.Label(root, text="0%")
+progress_label.pack()
+
+# Footer: legal reminder
+# tk.Label(root, text="Only download content you have the right to use. Do not remove watermarks or bypass protections.", fg='gray').pack(side='bottom', pady=8)
+tk.Label(root, text="It migth not remove the watermark in some vidoes.", fg='gray').pack(side='bottom', pady=8)
+
+root.mainloop()
